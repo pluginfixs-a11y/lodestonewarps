@@ -17,21 +17,32 @@ public class RightClickHandler implements UseBlockCallback {
 
     @Override
     public InteractionResult interact(Player player, Level level, InteractionHand hand, BlockHitResult hitResult) {
-        if (level.isClientSide() || hand != InteractionHand.MAIN_HAND) {
+        if (level.isClientSide() || (hand != InteractionHand.MAIN_HAND && hand != InteractionHand.OFF_HAND)) {
             return InteractionResult.PASS;
         }
 
         BlockPos pos = hitResult.getBlockPos();
-        if (level.getBlockState(pos).is(Blocks.LODESTONE)) {
-            if (player instanceof ServerPlayer serverPlayer) {
-                net.minecraft.world.item.ItemStack mainHand = ((net.minecraft.world.entity.LivingEntity) player).getMainHandItem();
-                if (mainHand.is(net.minecraft.world.item.Items.RECOVERY_COMPASS)) {
-                    WarpManager.handleLodestoneInteract(serverPlayer, (ServerLevel) level, pos);
-                    return InteractionResult.SUCCESS;
-                }
-            }
+        if (!level.getBlockState(pos).is(Blocks.LODESTONE)) {
+            return InteractionResult.PASS;
+        }
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return InteractionResult.PASS;
         }
 
-        return InteractionResult.PASS;
+        net.minecraft.world.entity.LivingEntity living = (net.minecraft.world.entity.LivingEntity) player;
+        InteractionHand compassHand = null;
+        if (living.getMainHandItem().is(net.minecraft.world.item.Items.RECOVERY_COMPASS)) {
+            compassHand = InteractionHand.MAIN_HAND;
+        } else if (living.getOffhandItem().is(net.minecraft.world.item.Items.RECOVERY_COMPASS)) {
+            compassHand = InteractionHand.OFF_HAND;
+        }
+
+        // Офф-хенд с компасом не должен отменять ванильное действие основной руки.
+        if (compassHand == null || compassHand != hand) {
+            return InteractionResult.PASS;
+        }
+
+        WarpManager.handleLodestoneInteract(serverPlayer, (ServerLevel) level, pos, hand);
+        return InteractionResult.SUCCESS;
     }
 }

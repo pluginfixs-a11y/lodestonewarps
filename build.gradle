@@ -15,12 +15,9 @@ repositories {
 }
 
 loom {
-	splitEnvironmentSourceSets()
-
 	mods {
 		"lodestonewarps" {
 			sourceSet sourceSets.main
-			sourceSet sourceSets.client
 		}
 	}
 }

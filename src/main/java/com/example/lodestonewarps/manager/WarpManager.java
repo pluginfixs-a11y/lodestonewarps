@@ -19,6 +19,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -32,7 +33,7 @@ import java.util.Set;
 
 public class WarpManager {
 
-    public static void handleLodestoneInteract(ServerPlayer player, ServerLevel world, BlockPos pos) {
+    public static void handleLodestoneInteract(ServerPlayer player, ServerLevel world, BlockPos pos, InteractionHand hand) {
         ModConfig config = LodestoneWarps.getConfig();
         String playerName = ReflectionUtils.getPlayerName(player);
         long now = System.currentTimeMillis();
@@ -40,8 +41,8 @@ public class WarpManager {
         net.minecraft.world.entity.Entity pEnt = (net.minecraft.world.entity.Entity) player;
         net.minecraft.world.entity.LivingEntity pLiv = (net.minecraft.world.entity.LivingEntity) player;
 
-        ItemStack mainHand = pLiv.getMainHandItem();
-        if (!mainHand.is(Items.RECOVERY_COMPASS)) {
+        ItemStack held = pLiv.getItemInHand(hand);
+        if (!held.is(Items.RECOVERY_COMPASS)) {
             return;
         }
 
@@ -53,12 +54,13 @@ public class WarpManager {
         PendingCreation pending = dataState.getPendingCreation(playerName);
 
         if (pending == null || pending.isExpired(now)) {
+            // просроченный pending снимаем до любых early-return, иначе его блеск и запись живут до выхода
+            if (pending != null) {
+                dataState.removePendingCreation(playerName);
+                ReflectionUtils.setEnchantmentGlint(held, false);
+            }
             if (config.creation_requires_sneak && !pEnt.isShiftKeyDown()) {
                 return;
-            }
-
-            if (pending != null && pending.isExpired(now)) {
-                dataState.removePendingCreation(playerName);
             }
 
             if (dataState.isEntranceOrExit(blockKey)) {
@@ -81,7 +83,7 @@ public class WarpManager {
             SoundEvent chimeSound = ReflectionUtils.getSound("minecraft:block.amethyst_block.chime", SoundEvents.EXPERIENCE_ORB_PICKUP);
             ReflectionUtils.playSound(world, pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5, chimeSound, SoundSource.BLOCKS, 1.0f, 1.2f);
 
-            ReflectionUtils.setEnchantmentGlint(mainHand, true);
+            ReflectionUtils.setEnchantmentGlint(held, true);
         } else {
             if (!pending.getDimension().equals(currentDim)) {
                 if (config.same_dimension_only) {
@@ -98,7 +100,7 @@ public class WarpManager {
             if (entranceLevel == null || !entranceLevel.getBlockState(entrancePos).is(Blocks.LODESTONE)) {
                 System.out.println("[LodestoneWarps] Rejected exit creation: entrance lodestone no longer exists.");
                 dataState.removePendingCreation(playerName);
-                ReflectionUtils.setEnchantmentGlint(mainHand, false);
+                ReflectionUtils.setEnchantmentGlint(held, false);
                 return;
             }
 
@@ -117,8 +119,9 @@ public class WarpManager {
                 return;
             }
 
-            double distance = Math.sqrt(entrancePos.distSqr(pos));
-            if (distance < config.min_distance) {
+            boolean sameDimension = pending.getDimension().equals(currentDim);
+            double distance = sameDimension ? Math.sqrt(entrancePos.distSqr(pos)) : 0.0;
+            if (sameDimension && distance < config.min_distance) {
                 System.out.println("[LodestoneWarps] Rejected exit creation: distance " + distance + " < min_distance " + config.min_distance);
                 return;
             }
@@ -129,8 +132,8 @@ public class WarpManager {
 
             boolean bypassCost = (WarmupManager.isCreative(player) || WarmupManager.isSpectator(player)) && config.creative_bypass_cost;
             if (config.consume_recovery_compass && !bypassCost) {
-                if (mainHand.getCount() > 0) {
-                    mainHand.shrink(1);
+                if (held.getCount() > 0) {
+                    held.shrink(1);
                 } else {
                     System.out.println("[LodestoneWarps] Rejected exit creation: no recovery compass.");
                     return;
@@ -150,7 +153,7 @@ public class WarpManager {
             ReflectionUtils.playSound(world, pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5, frameSound, SoundSource.BLOCKS, 1.0f, 1.0f);
 
             System.out.println("[LodestoneWarps] " + playerName + " CREATED WARP: " + entranceKey + " -> " + blockKey + " (Distance: " + (int) distance + ")");
-            ReflectionUtils.setEnchantmentGlint(mainHand, false);
+            ReflectionUtils.setEnchantmentGlint(held, false);
         }
     }
 

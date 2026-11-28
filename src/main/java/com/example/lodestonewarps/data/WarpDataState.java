@@ -3,9 +3,12 @@ package com.example.lodestonewarps.data;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.File;
@@ -21,6 +24,7 @@ import java.util.Map;
 public class WarpDataState {
     private static final String FILE_NAME = "lodestonewarps_data.json";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Logger LOGGER = LoggerFactory.getLogger(WarpDataState.class);
 
     private final Map<String, Warp> warpsByEntrance = new HashMap<>();
     private final Map<String, Warp> warpsByExit = new HashMap<>();
@@ -84,6 +88,7 @@ public class WarpDataState {
                         System.out.println("[LodestoneWarps] Successfully loaded " + cachedInstance.warpsByEntrance.size() + " warps from JSON on server bind.");
                         return cachedInstance;
                     }
+                    quarantineCorruptFile(activeDataFile);
                 }
             } catch (Throwable t) {
                 System.err.println("[LodestoneWarps] Failed to resolve data file path:");
@@ -102,6 +107,7 @@ public class WarpDataState {
                 System.out.println("[LodestoneWarps] Successfully restored cached state with " + cachedInstance.warpsByEntrance.size() + " warps.");
                 return cachedInstance;
             }
+            quarantineCorruptFile(activeDataFile);
         }
 
         if (cachedInstance == null) {
@@ -115,6 +121,7 @@ public class WarpDataState {
         cachedInstance = null;
         activeDataFile = null;
         currentServer = null;
+        com.example.lodestonewarps.manager.WarmupManager.resetCache();
         System.out.println("[LodestoneWarps] Reset cache references.");
     }
 
@@ -137,6 +144,12 @@ public class WarpDataState {
                     }
                 }
                 System.out.println("[LodestoneWarps] Successfully loaded " + state.warpsByEntrance.size() + " warps from JSON file.");
+                // Файл не пустой, но ни одна запись не разобралась: это порча, а не «ноль варпов».
+                // Без этого следующая же запись затрёт исходник, и варпы пропадут молча.
+                if (!dtoList.isEmpty() && state.warpsByEntrance.isEmpty()) {
+                    System.err.println("[LodestoneWarps] No warp parsed from " + dtoList.size() + " entries; treating file as corrupt.");
+                    return null;
+                }
                 return state;
             }
         } catch (Throwable t) {
@@ -144,6 +157,17 @@ public class WarpDataState {
             t.printStackTrace();
         }
         return null;
+    }
+
+    private static void quarantineCorruptFile(File file) {
+        if (file == null || !file.exists()) return;
+        try {
+            File corrupt = new File(file.getParentFile(), file.getName() + ".corrupt-" + (System.currentTimeMillis() / 1000L));
+            java.nio.file.Files.move(file.toPath(), corrupt.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            LOGGER.error("[LodestoneWarps] Corrupt data file quarantined: " + file.getAbsolutePath() + " -> " + corrupt.getAbsolutePath());
+        } catch (Throwable t) {
+            LOGGER.error("[LodestoneWarps] Failed to quarantine corrupt data file: " + file.getAbsolutePath(), t);
+        }
     }
 
     public synchronized void saveToFile() {
@@ -243,12 +267,35 @@ public class WarpDataState {
         return playerDataMap.computeIfAbsent(playerName, k -> new PlayerData());
     }
 
+    public void removePlayerData(String playerName) {
+        playerDataMap.remove(playerName);
+    }
+
     public Map<String, PlayerData> getAllPlayerData() {
         return playerDataMap;
     }
 
     public void cleanupExpiredData(long currentTime) {
-        boolean changed = pendingCreations.entrySet().removeIf(e -> e.getValue().isExpired(currentTime));
+        List<String> expiredPending = new ArrayList<>();
+        for (Map.Entry<String, PendingCreation> e : pendingCreations.entrySet()) {
+            if (e.getValue().isExpired(currentTime)) {
+                expiredPending.add(e.getKey());
+            }
+        }
+        boolean changed = !expiredPending.isEmpty();
+        for (String name : expiredPending) {
+            pendingCreations.remove(name);
+            // подсветка компаса живёт ровно столько, сколько живёт pending: иначе она залипает навсегда
+            if (currentServer != null) {
+                for (ServerPlayer online : currentServer.getPlayerList().getPlayers()) {
+                    if (online.getStringUUID().equals(name) || online.getPlainTextName().equals(name)) {
+                        com.example.lodestonewarps.util.ReflectionUtils.setEnchantmentGlint(online.getMainHandItem(), false);
+                        com.example.lodestonewarps.util.ReflectionUtils.setEnchantmentGlint(online.getOffhandItem(), false);
+                        break;
+                    }
+                }
+            }
+        }
         changed |= playerDataMap.entrySet().removeIf(e -> e.getValue().isExpired(currentTime));
         if (changed) {
             setDirty();

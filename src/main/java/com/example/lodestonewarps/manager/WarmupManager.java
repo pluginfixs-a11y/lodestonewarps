@@ -131,6 +131,18 @@ public class WarmupManager {
         });
     }
 
+    public static void resetCache() {
+        for (ChunkTicketHolder ticket : activeTickets.values()) {
+            ticket.level.setChunkForced(ticket.chunkPos.x(), ticket.chunkPos.z(), false);
+        }
+        activeTickets.clear();
+        cancelRetryMap.clear();
+        activeSessions.clear();
+        synchronized (activeAnimations) {
+            activeAnimations.clear();
+        }
+    }
+
     private static void tickAnimations(MinecraftServer server, long now, ModConfig config) {
         synchronized (activeAnimations) {
             Iterator<AnimationSession> iterator = activeAnimations.iterator();
@@ -353,6 +365,12 @@ public class WarmupManager {
             return;
         }
 
+        if (!exitLevel.getWorldBorder().isWithinBounds(warp.getExitPos())) {
+            player.sendSystemMessage(Component.literal("Выход варпа вне границ мира — телепорт отменён."));
+            cancelSession(player, null, true);
+            return;
+        }
+
         if (!WarpManager.clearExitSpace(exitLevel, warp.getExitPos(), player)) {
             cancelSession(player, null, true);
             return;
@@ -431,7 +449,8 @@ public class WarmupManager {
                 1.0f, 1.0f
         );
 
-        double distance = Math.sqrt(warp.getEntrancePos().distSqr(warp.getExitPos()));
+        boolean sameDimension = warp.getDimension().equals(warp.getExitDimension());
+        double distance = sameDimension ? Math.sqrt(warp.getEntrancePos().distSqr(warp.getExitPos())) : 0.0;
         long now = System.currentTimeMillis();
 
         WarpDataState dataState = WarpDataState.get(server);
@@ -501,7 +520,15 @@ public class WarmupManager {
     }
 
     public static void onPlayerLogout(ServerPlayer player) {
-        activeSessions.remove(getPlayerName(player));
+        String playerName = getPlayerName(player);
+        activeSessions.remove(playerName);
+        ServerLevel level = getLevel(player);
+        if (level != null) {
+            WarpDataState.get(level.getServer()).removePlayerData(playerName);
+        }
+        net.minecraft.world.entity.LivingEntity living = (net.minecraft.world.entity.LivingEntity) player;
+        ReflectionUtils.setEnchantmentGlint(living.getMainHandItem(), false);
+        ReflectionUtils.setEnchantmentGlint(living.getOffhandItem(), false);
     }
 
     private static java.lang.reflect.Field cachedLevelField = null;

@@ -125,8 +125,20 @@ public class ModConfig {
         }
         try (FileReader reader = new FileReader(file)) {
             ModConfig config = GSON.fromJson(reader, ModConfig.class);
-            return config != null ? config : new ModConfig();
+            if (config == null) config = new ModConfig();
+            if (config.exit_clear_blacklist == null) {
+                config.exit_clear_blacklist = new ModConfig().exit_clear_blacklist;
+            }
+            return config;
         } catch (IOException e) {
+            e.printStackTrace();
+            return new ModConfig();
+        } catch (RuntimeException e) {
+            // Битый JSON: бэкапим файл и стартуем с дефолтами, иначе сервер не поднимется.
+            try {
+                File backup = new File(file.getParentFile(), file.getName() + ".bak-" + (System.currentTimeMillis() / 1000L));
+                java.nio.file.Files.copy(file.toPath(), backup.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (Throwable ignored) {}
             e.printStackTrace();
             return new ModConfig();
         }
@@ -137,11 +149,25 @@ public class ModConfig {
             if (file.getParentFile() != null && !file.getParentFile().exists()) {
                 file.getParentFile().mkdirs();
             }
-            try (FileWriter writer = new FileWriter(file)) {
+            // Атомарная запись: краш на середине не оставит урезанный JSON.
+            java.nio.file.Path target = file.toPath();
+            java.nio.file.Path tmp = target.resolveSibling(file.getName() + ".tmp");
+            try (FileWriter writer = new FileWriter(tmp.toFile())) {
                 GSON.toJson(this, writer);
             }
-        } catch (IOException e) {
+            try {
+                java.nio.file.Files.move(tmp, target,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                java.nio.file.Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException | RuntimeException e) {
             e.printStackTrace();
+            // .tmp не должен переживать неудачную запись: иначе следующий старт найдёт мусор рядом с конфигом
+            try {
+                java.nio.file.Files.deleteIfExists(file.toPath().resolveSibling(file.getName() + ".tmp"));
+            } catch (Throwable ignored) {}
         }
     }
 }
