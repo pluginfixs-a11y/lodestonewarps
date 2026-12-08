@@ -1,6 +1,6 @@
 # Lodestone Warps
 
-Server-side Fabric mod for Minecraft **26.2**. Link two lodestones with a recovery compass and get a two-way
+Server-side Fabric mod for Minecraft **26.3**. Link two lodestones with a recovery compass and get a two-way
 teleport between them — with a warmup, a cooldown and penalties that grow with distance. Vanilla clients
 connect without installing anything.
 
